@@ -53,6 +53,8 @@ const COUNTER_FILE = path.join(DATA_DIR, 'contadores.json');
 const LOG_FILE = path.join(DATA_DIR, 'envios.log');
 
 const state = {
+  pairPhone: null,
+  pairCode: null,
   sock: null,
   connected: false,
   me: null,
@@ -239,6 +241,18 @@ async function startSocket() {
     }
   });
 
+  if (state.pairPhone) {
+    setTimeout(async () => {
+      try {
+        const code = await sock.requestPairingCode(state.pairPhone);
+        state.pairCode = code;
+        console.log('codigo de pareamento:', code);
+      } catch (e) {
+        console.error('falha no pareamento:', e?.message || e);
+      }
+    }, 3000);
+  }
+
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify') return;
     for (const msg of messages) {
@@ -389,6 +403,28 @@ app.post('/send', async (req, res) => {
   if (!to || !text) return res.status(400).json({ ok: false, error: 'informe to e text' });
   const result = await enqueueSend(to, text, manual);
   res.status(result.ok ? 200 : 422).json(result);
+});
+
+app.post('/pair', async (req, res) => {
+  const phone = String((req.body || {}).phone || '').replace(/\D/g, '');
+  if (!phone) return res.status(400).json({ ok: false, error: 'informe phone' });
+  state.pairPhone = phone;
+  state.pairCode = null;
+  try {
+    if (state.sock && !state.connected) {
+      const code = await state.sock.requestPairingCode(phone);
+      state.pairCode = code;
+    } else if (!state.sock) {
+      startSocket().catch(() => {});
+    }
+  } catch (e) {
+    return res.json({ ok: false, error: e?.message || String(e) });
+  }
+  for (let i = 0; i < 40; i++) {
+    if (state.pairCode) break;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  res.json({ ok: !!state.pairCode, phone, code: state.pairCode });
 });
 
 app.post('/debug-enviar', async (req, res) => {
