@@ -316,6 +316,7 @@ async function processQueue() {
         job.resolve({ ok: true, id: sent?.key?.id || null, to: jid.split('@')[0] });
       } catch (err) {
         const msg = err?.message || 'erro no envio';
+        console.error('[send] falhou para', jid, '|', msg, '|', JSON.stringify(err?.data || err?.output || {}).slice(0, 500));
         if (/forbidden|not authorized|401|403/i.test(msg)) {
           state.paused = true;
           state.pauseReason = 'o WhatsApp recusou o envio, possivel sinal de bloqueio';
@@ -388,6 +389,31 @@ app.post('/send', async (req, res) => {
   if (!to || !text) return res.status(400).json({ ok: false, error: 'informe to e text' });
   const result = await enqueueSend(to, text, manual);
   res.status(result.ok ? 200 : 422).json(result);
+});
+
+app.post('/debug-enviar', async (req, res) => {
+  const { to } = req.body || {};
+  const digits = String(to || '').replace(/\D/g, '');
+  if (!digits) return res.status(400).json({ ok: false, error: 'informe to' });
+  const out = { ok: true, digits, connected: state.connected, sock: !!state.sock };
+  try {
+    const info = await state.sock.onWhatsApp(digits + '@s.whatsapp.net');
+    out.onWhatsApp = info;
+  } catch (e) {
+    out.onWhatsAppErro = e?.message || String(e);
+  }
+  try {
+    const jid = (out.onWhatsApp && out.onWhatsApp[0] && out.onWhatsApp[0].jid) || digits + '@s.whatsapp.net';
+    out.jidUsado = jid;
+    const sent = await state.sock.sendMessage(jid, { text: 'diagnostico ' + new Date().toISOString() });
+    out.enviado = true;
+    out.id = sent?.key?.id || null;
+  } catch (e) {
+    out.enviado = false;
+    out.erro = e?.message || String(e);
+    out.erroDados = JSON.stringify(e?.data || e?.output || {}).slice(0, 800);
+  }
+  res.json(out);
 });
 
 app.post('/resume', (req, res) => {
