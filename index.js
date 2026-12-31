@@ -8,6 +8,7 @@ import {
   useMultiFileAuthState,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  downloadMediaMessage,
   Browsers,
   jidNormalizedUser,
 } from '@whiskeysockets/baileys';
@@ -32,7 +33,7 @@ const API_KEY = process.env.API_KEY || '';
 const ADMIN_KEY = process.env.ADMIN_KEY || ''; // chave extra de administracao (uso interno do assistente)
 const AUTH_DIR = process.env.AUTH_DIR || path.resolve('auth');
 const DATA_DIR = process.env.DATA_DIR || path.dirname(AUTH_DIR);
-const CRM_WEBHOOK_URL = process.env.CRM_WEBHOOK_URL || 'https://markes-evolution-crm-copy-04ca84c0.base44.app/functions/whatsappQrWebhook';
+const CRM_WEBHOOK_URL = process.env.CRM_WEBHOOK_URL || 'https://markes-evolution-crm-copy-04ca84c0.base44.app/functions/whatsappQrEntrada';
 // O CRM usa o mesmo token que manda para ca; por isso o padrao e o proprio API_KEY.
 // o CRM usa a mesma chave nos dois sentidos (x-api-key do guard e token do webhook)
 const CRM_WEBHOOK_TOKEN = API_KEY;
@@ -265,18 +266,39 @@ async function startSocket() {
         const jid = msg.key.remoteJid || '';
         if (jid.endsWith('@g.us')) continue;
         const text = extractText(msg);
-        if (!text) continue;
+        const audioMsg = msg.message?.audioMessage;
+        // texto ou audio: o resto (imagem sem legenda, figurinha, video) e ignorado
+        if (!text && !audioMsg) continue;
         // numero real: em conversas novas o WhatsApp entrega um LID (@lid) no remoteJid
         const pnJid = msg.key.remoteJidAlt || msg.key.senderPn || msg.key.participantPn || '';
         const realJid = pnJid && /@s\.whatsapp\.net$/.test(pnJid) ? pnJid : jid;
         const numero = realJid.split('@')[0];
-        await notifyCrm({
+        const payload = {
           from: numero,
           pushName: msg.pushName || '',
           text,
           timestamp: Number(msg.messageTimestamp || Date.now() / 1000),
           messageId: msg.key.id,
-        });
+        };
+        if (!text && audioMsg) {
+          // audio: baixa a midia e manda em base64; o CRM sobe no storage e transcreve
+          try {
+            const buffer = await downloadMediaMessage(msg, 'buffer', {}, {
+              logger,
+              reuploadRequest: state.sock.updateMediaMessage,
+            });
+            if (buffer && buffer.length) {
+              payload.audio = { base64: buffer.toString('base64'), mimetype: audioMsg.mimetype || 'audio/ogg' };
+              console.log('audio encaminhado ao CRM:', numero, Math.round(buffer.length / 1024) + 'KB');
+            } else {
+              payload.text = '[audio recebido, arquivo vazio]';
+            }
+          } catch (e) {
+            console.error('falha ao baixar audio:', e.message);
+            payload.text = '[audio recebido, falha no download]';
+          }
+        }
+        await notifyCrm(payload);
       } catch (err) {
         console.error('erro processando mensagem:', err.message);
       }
@@ -514,9 +536,26 @@ app.post('/logout', async (_req, res) => {
   res.json({ ok: true, status: 'desconectado' });
 });
 
+const HOOK_FILE = path.join(DATA_DIR, 'hook.json');
+
+function loadHook() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(HOOK_FILE, 'utf8'));
+    if (raw?.url) state.hook = { url: raw.url, token: raw.token || '' };
+  } catch {}
+}
+
+function saveHook() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(HOOK_FILE, JSON.stringify(state.hook, null, 2));
+  } catch {}
+}
+
 app.post('/webhook', (req, res) => {
   const { url, token } = req.body || {};
   state.hook = { url: url || '', token: token || '' };
+  saveHook();
   res.json({ ok: true, hook: state.hook.url ? 'configurado' : 'vazio' });
 });
 
@@ -533,6 +572,7 @@ app.post('/teste-crm', async (req, res) => {
 });
 
 loadCounters();
+loadHook();
 app.listen(PORT, () => {
   console.log(`servico no ar na porta ${PORT}`);
   startSocket().catch((e) => console.error('falha ao iniciar socket:', e.message));
