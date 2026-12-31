@@ -31,8 +31,9 @@ const PORT = process.env.PORT || 3000;
 const API_KEY = process.env.API_KEY || '';
 const AUTH_DIR = process.env.AUTH_DIR || path.resolve('auth');
 const DATA_DIR = process.env.DATA_DIR || path.dirname(AUTH_DIR);
-const CRM_WEBHOOK_URL = process.env.CRM_WEBHOOK_URL || '';
-const CRM_WEBHOOK_TOKEN = process.env.CRM_WEBHOOK_TOKEN || '';
+const CRM_WEBHOOK_URL = process.env.CRM_WEBHOOK_URL || 'https://markes-evolution-crm-copy-04ca84c0.base44.app/functions/whatsappQrWebhook';
+// O CRM usa o mesmo token que manda para ca; por isso o padrao e o proprio API_KEY.
+const CRM_WEBHOOK_TOKEN = process.env.CRM_WEBHOOK_TOKEN || API_KEY;
 
 // Travas de seguranca (padroes conservadores)
 const MAX_PER_DAY = Number(process.env.MAX_PER_DAY || 40);
@@ -148,15 +149,24 @@ function extractText(message) {
 }
 
 async function notifyCrm(payload) {
-  if (!state.hook.url) return;
+  if (!state.hook.url) {
+    console.error('webhook do CRM nao configurado');
+    return { ok: false, motivo: 'sem_webhook' };
+  }
   try {
-    await fetch(state.hook.url, {
+    const res = await fetch(state.hook.url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-api-key': state.hook.token || '' },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(30000),
     });
+    const body = await res.text();
+    if (!res.ok) console.error('CRM recusou:', res.status, body.slice(0, 300));
+    else console.log('CRM aceitou mensagem de', payload.from, '-', res.status, body.slice(0, 200));
+    return { ok: res.ok, status: res.status, body: body.slice(0, 500) };
   } catch (err) {
     console.error('falha ao avisar o CRM:', err.message);
+    return { ok: false, motivo: err.message };
   }
 }
 
@@ -393,6 +403,18 @@ app.post('/webhook', (req, res) => {
   const { url, token } = req.body || {};
   state.hook = { url: url || '', token: token || '' };
   res.json({ ok: true, hook: state.hook.url ? 'configurado' : 'vazio' });
+});
+
+// Teste do caminho servico -> CRM (nao envia nada no WhatsApp).
+app.post('/teste-crm', async (req, res) => {
+  const r = await notifyCrm({
+    from: '5500000000000',
+    pushName: 'Teste Apollo',
+    text: 'Mensagem de teste tecnico do encaminhamento para o CRM.',
+    timestamp: Math.floor(Date.now() / 1000),
+    messageId: 'TESTE-' + Date.now(),
+  });
+  res.json({ ...r, url: state.hook.url, token_usado: state.hook.token ? 'definido' : 'vazio' });
 });
 
 loadCounters();
