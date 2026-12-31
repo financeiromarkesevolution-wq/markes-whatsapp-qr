@@ -40,6 +40,8 @@ const CRM_WEBHOOK_TOKEN = API_KEY;
 // Travas de seguranca (padroes conservadores)
 const MAX_PER_DAY = Number(process.env.MAX_PER_DAY || 40);
 const MAX_PER_HOUR = Number(process.env.MAX_PER_HOUR || 8);
+// Respostas escritas pelo time no CRM nao entram no aquecimento de prospeccao.
+const MAX_MANUAL_PER_HOUR = Number(process.env.MAX_MANUAL_PER_HOUR || 120);
 const DELAY_MIN_MS = Number(process.env.DELAY_MIN_MS || 45000);
 const DELAY_MAX_MS = Number(process.env.DELAY_MAX_MS || 120000);
 const BUSINESS_HOURS_ONLY = (process.env.BUSINESS_HOURS_ONLY || 'true') !== 'false';
@@ -66,7 +68,7 @@ const state = {
   queue: [],
   sending: false,
   hook: { url: CRM_WEBHOOK_URL, token: CRM_WEBHOOK_TOKEN },
-  counters: { dia: todayKey(), enviadosDia: 0, hora: hourKey(), enviadosHora: 0, primeiraConexao: null },
+  counters: { dia: todayKey(), enviadosDia: 0, hora: hourKey(), enviadosHora: 0, enviadosHoraManual: 0, enviadosHoraProspeccao: 0, primeiraConexao: null },
 };
 
 function todayKey() {
@@ -98,6 +100,8 @@ function rollCounters() {
   if (state.counters.hora !== h) {
     state.counters.hora = h;
     state.counters.enviadosHora = 0;
+    state.counters.enviadosHoraManual = 0;
+    state.counters.enviadosHoraProspeccao = 0;
   }
 }
 function daysSinceFirstConnection() {
@@ -286,11 +290,14 @@ function guard(job) {
   rollCounters();
   if (state.paused) return 'envio pausado por seguranca: ' + (state.pauseReason || 'sinal de risco');
   if (!state.connected || !state.sock) return 'whatsapp desconectado';
-  if (!job.manual) {
+  if (job.manual) {
+    // Resposta escrita pelo time: sem janela e sem limite de aquecimento, so um teto anti-flood.
+    if ((state.counters.enviadosHoraManual || 0) >= MAX_MANUAL_PER_HOUR) return `limite por hora de respostas atingido (${MAX_MANUAL_PER_HOUR})`;
+  } else {
     if (!insideSendWindow()) return `fora da janela de envio (${SEND_WINDOW}h, sem domingo)`;
     if (state.counters.enviadosDia >= dailyLimit()) return `limite diario de aquecimento atingido (${dailyLimit()})`;
+    if ((state.counters.enviadosHoraProspeccao || 0) >= MAX_PER_HOUR) return `limite por hora atingido (${MAX_PER_HOUR})`;
   }
-  if (state.counters.enviadosHora >= MAX_PER_HOUR) return `limite por hora atingido (${MAX_PER_HOUR})`;
   if (countLinks(job.text) > MAX_LINKS) return `mensagem com links demais (${countLinks(job.text)}); maximo ${MAX_LINKS}`;
   if (String(job.text).length > 1200) return 'mensagem longa demais para prospeccao';
   return null;
@@ -324,7 +331,9 @@ async function processQueue() {
         if (TYPING_SIMULATION) {
           try {
             await state.sock.sendPresenceUpdate('composing', jid);
-            const typing = Math.min(15000, 1500 + Math.floor(String(job.text).length * 40));
+            const typing = job.manual
+              ? Math.min(2500, 600 + Math.floor(String(job.text).length * 15))
+              : Math.min(15000, 1500 + Math.floor(String(job.text).length * 40));
             await sleep(typing);
             await state.sock.sendPresenceUpdate('paused', jid);
           } catch {}
@@ -345,6 +354,8 @@ async function processQueue() {
         if (!sent) throw ultimoErro || new Error('falha no envio');
         state.counters.enviadosDia += 1;
         state.counters.enviadosHora += 1;
+        if (job.manual) state.counters.enviadosHoraManual = (state.counters.enviadosHoraManual || 0) + 1;
+        else state.counters.enviadosHoraProspeccao = (state.counters.enviadosHoraProspeccao || 0) + 1;
         saveCounters();
         logSend({ to: jid.split('@')[0], status: 'enviado', id: sent?.key?.id || null });
         job.resolve({ ok: true, id: sent?.key?.id || null, to: jid.split('@')[0] });
