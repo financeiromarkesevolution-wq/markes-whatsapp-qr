@@ -272,8 +272,10 @@ function guard(job) {
   rollCounters();
   if (state.paused) return 'envio pausado por seguranca: ' + (state.pauseReason || 'sinal de risco');
   if (!state.connected || !state.sock) return 'whatsapp desconectado';
-  if (!insideSendWindow()) return `fora da janela de envio (${SEND_WINDOW}h, sem domingo)`;
-  if (state.counters.enviadosDia >= dailyLimit()) return `limite diario de aquecimento atingido (${dailyLimit()})`;
+  if (!job.manual) {
+    if (!insideSendWindow()) return `fora da janela de envio (${SEND_WINDOW}h, sem domingo)`;
+    if (state.counters.enviadosDia >= dailyLimit()) return `limite diario de aquecimento atingido (${dailyLimit()})`;
+  }
   if (state.counters.enviadosHora >= MAX_PER_HOUR) return `limite por hora atingido (${MAX_PER_HOUR})`;
   if (countLinks(job.text) > MAX_LINKS) return `mensagem com links demais (${countLinks(job.text)}); maximo ${MAX_LINKS}`;
   if (String(job.text).length > 1200) return 'mensagem longa demais para prospeccao';
@@ -329,9 +331,9 @@ async function processQueue() {
   }
 }
 
-function enqueueSend(to, text) {
+function enqueueSend(to, text, manual) {
   return new Promise((resolve) => {
-    state.queue.push({ to, text, resolve });
+    state.queue.push({ to, text, manual: manual === true, resolve });
     processQueue();
   });
 }
@@ -382,9 +384,9 @@ app.get('/qr', async (_req, res) => {
 });
 
 app.post('/send', async (req, res) => {
-  const { to, text } = req.body || {};
+  const { to, text, manual } = req.body || {};
   if (!to || !text) return res.status(400).json({ ok: false, error: 'informe to e text' });
-  const result = await enqueueSend(to, text);
+  const result = await enqueueSend(to, text, manual);
   res.status(result.ok ? 200 : 422).json(result);
 });
 
