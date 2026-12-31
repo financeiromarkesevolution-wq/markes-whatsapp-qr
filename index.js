@@ -314,6 +314,13 @@ async function processQueue() {
         continue;
       }
       try {
+        let candidates = [jid];
+        try {
+          const info = await state.sock.onWhatsApp(jid);
+          const hit = info && info[0];
+          if (hit && hit.jid && !candidates.includes(hit.jid)) candidates.unshift(hit.jid);
+          if (hit && hit.lid && !candidates.includes(hit.lid)) candidates.push(hit.lid);
+        } catch {}
         if (TYPING_SIMULATION) {
           try {
             await state.sock.sendPresenceUpdate('composing', jid);
@@ -322,7 +329,20 @@ async function processQueue() {
             await state.sock.sendPresenceUpdate('paused', jid);
           } catch {}
         }
-        const sent = await state.sock.sendMessage(jid, { text: job.text });
+        let sent = null;
+        let ultimoErro = null;
+        for (const cand of candidates) {
+          try {
+            sent = await state.sock.sendMessage(cand, { text: job.text });
+            jid = cand;
+            break;
+          } catch (e) {
+            ultimoErro = e;
+            const m = e?.message || '';
+            if (!/bad-request/i.test(m)) break;
+          }
+        }
+        if (!sent) throw ultimoErro || new Error('falha no envio');
         state.counters.enviadosDia += 1;
         state.counters.enviadosHora += 1;
         saveCounters();
@@ -439,9 +459,21 @@ app.post('/debug-enviar', async (req, res) => {
     out.onWhatsAppErro = e?.message || String(e);
   }
   try {
-    const jid = (out.onWhatsApp && out.onWhatsApp[0] && out.onWhatsApp[0].jid) || digits + '@s.whatsapp.net';
-    out.jidUsado = jid;
-    const sent = await state.sock.sendMessage(jid, { text: 'diagnostico ' + new Date().toISOString() });
+    const hit = (out.onWhatsApp && out.onWhatsApp[0]) || {};
+    const cands = [hit.jid, digits + '@s.whatsapp.net', hit.lid].filter(Boolean);
+    out.tentativas = [];
+    let sent = null;
+    for (const jid of cands) {
+      try {
+        sent = await state.sock.sendMessage(jid, { text: 'diagnostico ' + new Date().toISOString() });
+        out.jidUsado = jid;
+        out.tentativas.push(jid + ':ok');
+        break;
+      } catch (e2) {
+        out.tentativas.push(jid + ':' + (e2?.message || 'erro'));
+      }
+    }
+    if (!sent) throw new Error('todas as tentativas falharam');
     out.enviado = true;
     out.id = sent?.key?.id || null;
   } catch (e) {
