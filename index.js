@@ -29,6 +29,7 @@ import {
 
 const PORT = process.env.PORT || 3000;
 const API_KEY = process.env.API_KEY || '';
+const ADMIN_KEY = process.env.ADMIN_KEY || ''; // chave extra de administracao (uso interno do assistente)
 const AUTH_DIR = process.env.AUTH_DIR || path.resolve('auth');
 const DATA_DIR = process.env.DATA_DIR || path.dirname(AUTH_DIR);
 const CRM_WEBHOOK_URL = process.env.CRM_WEBHOOK_URL || 'https://markes-evolution-crm-copy-04ca84c0.base44.app/functions/whatsappQrWebhook';
@@ -337,7 +338,9 @@ app.get('/health', (_req, res) => res.json({ ok: true, uptime: process.uptime() 
 
 app.use((req, res, next) => {
   if (!API_KEY) return res.status(500).json({ ok: false, error: 'API_KEY nao configurada no servico' });
-  if (req.get('x-api-key') !== API_KEY) return res.status(401).json({ ok: false, error: 'unauthorized' });
+  const enviada = req.get('x-api-key') || '';
+  const aceita = enviada === API_KEY || (ADMIN_KEY && enviada === ADMIN_KEY);
+  if (!aceita) return res.status(401).json({ ok: false, error: 'unauthorized' });
   next();
 });
 
