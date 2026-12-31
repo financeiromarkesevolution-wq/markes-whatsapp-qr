@@ -1,0 +1,20 @@
+{
+  "name": "markes-whatsapp-qr",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Ponte nao oficial de WhatsApp por QR Code (Baileys) para o CRM Markes Evolution",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^6.7.16",
+    "express": "^4.19.2",
+    "pino": "^9.5.0",
+    "qrcode": "^1.5.4"
+  }
+}

@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: markes-whatsapp-qr
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: AUTH_DIR
+        value: /data/auth
+      - key: API_KEY
+        sync: false
+      - key: CRM_WEBHOOK_URL
+        sync: false
+      - key: CRM_WEBHOOK_TOKEN
+        sync: false
+      - key: MAX_PER_DAY
+        value: "60"
+    disk:
+      name: sessao
+      mountPath: /data
+      sizeGB: 1
