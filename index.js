@@ -34,7 +34,8 @@ const AUTH_DIR = process.env.AUTH_DIR || path.resolve('auth');
 const DATA_DIR = process.env.DATA_DIR || path.dirname(AUTH_DIR);
 const CRM_WEBHOOK_URL = process.env.CRM_WEBHOOK_URL || 'https://markes-evolution-crm-copy-04ca84c0.base44.app/functions/whatsappQrWebhook';
 // O CRM usa o mesmo token que manda para ca; por isso o padrao e o proprio API_KEY.
-const CRM_WEBHOOK_TOKEN = process.env.CRM_WEBHOOK_TOKEN || API_KEY;
+// o CRM usa a mesma chave nos dois sentidos (x-api-key do guard e token do webhook)
+const CRM_WEBHOOK_TOKEN = API_KEY;
 
 // Travas de seguranca (padroes conservadores)
 const MAX_PER_DAY = Number(process.env.MAX_PER_DAY || 40);
@@ -247,8 +248,12 @@ async function startSocket() {
         if (jid.endsWith('@g.us')) continue;
         const text = extractText(msg);
         if (!text) continue;
+        // numero real: em conversas novas o WhatsApp entrega um LID (@lid) no remoteJid
+        const pnJid = msg.key.remoteJidAlt || msg.key.senderPn || msg.key.participantPn || '';
+        const realJid = pnJid && /@s\.whatsapp\.net$/.test(pnJid) ? pnJid : jid;
+        const numero = realJid.split('@')[0];
         await notifyCrm({
-          from: jid.split('@')[0],
+          from: numero,
           pushName: msg.pushName || '',
           text,
           timestamp: Number(msg.messageTimestamp || Date.now() / 1000),
